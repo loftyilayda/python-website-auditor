@@ -2,7 +2,9 @@
 
 **Target:** https://demo.example/
 **Mode:** offline fixture (fictional; no HTTP requests)  
-**Generated:** 2026-12-24T15:05:08+00:00 UTC
+**Generated:** 2026-12-24T15:29:48+00:00 UTC
+
+URL paths redacted by default; review hostnames and findings before sharing.
 
 ## Executive summary
 
@@ -17,9 +19,9 @@ Fixture status codes and MIME types are synthetic and timing was not measured. N
 
 | Resource | HTTP | Content type | Bytes | Elapsed ms | Notes |
 |---|---:|---|---:|---:|---|
-| page | 200 | text/html; charset=utf-8 | 663 | not measured | — |
-| robots | 200 | text/plain; charset=utf-8 | 158 | not measured | — |
-| sitemap | 200 | application/xml; charset=utf-8 | 217 | not measured | — |
+| page | 200 | text/html | 663 | not measured | — |
+| robots | 200 | text/plain | 158 | not measured | — |
+| sitemap | 200 | application/xml | 217 | not measured | — |
 
 - page: https://demo.example/ (redirects: 0)
 
@@ -46,7 +48,7 @@ Fixture status codes and MIME types are synthetic and timing was not measured. N
 
 ### robots.txt returned HTML-like content
 **MEDIUM · observation · ROBOTS\_HTML**
-- Evidence: HTTP/status 200; Content-Type: text/plain; charset=utf-8; HTML type or HTML markup found.
+- Evidence: HTTP/status 200; Content-Type: text/plain; HTML type or HTML markup found.
 - Next step: Serve crawler rules as plain text at /robots.txt if intended.
 
 ### Sitemap location records need review

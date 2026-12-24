@@ -30,14 +30,29 @@ class Response:
     error: str | None = None
     redirects: int = 0
 
-    def evidence(self) -> dict:
-        return {'url': self.url, 'status': self.status, 'content_type': self.content_type,
+    def evidence(self, include_url_paths: bool = False) -> dict:
+        return {'url': self.url if include_url_paths else redact_url_path(self.url),
+                'status': self.status, 'content_type': self.safe_media_type,
                 'bytes_read': len(self.body), 'elapsed_ms': self.elapsed_ms,
                 'redirects': self.redirects, 'error': self.error}
 
     @property
     def media_type(self) -> str:
         return self.content_type.split(';', 1)[0].strip().lower()
+
+    @property
+    def safe_media_type(self) -> str:
+        # Never copy arbitrary remote header parameters or custom subtypes to shared reports.
+        value = self.media_type
+        if value in {'text/html', 'application/xhtml+xml', 'text/plain',
+                     'text/xml', 'application/xml', 'application/json',
+                     'application/octet-stream', 'text/css', 'text/javascript',
+                     'application/javascript', 'application/pdf', 'image/png',
+                     'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'}:
+            return value
+        if value.endswith('+xml'):
+            return 'other XML subtype'
+        return 'other' if value else ''
 
     @property
     def ok(self) -> bool:
@@ -48,7 +63,7 @@ class Response:
         encoding = match.group(1) if match else 'utf-8-sig'
         try:
             return self.body.decode(encoding, errors='replace')
-        except LookupError:
+        except (LookupError, UnicodeError):
             return self.body.decode('utf-8-sig', errors='replace')
 
 
@@ -95,6 +110,19 @@ def normalize_url(value: str) -> str:
     netloc = f'[{host}]' if ':' in host else host
     path = quote(parts.path or '/', safe="/%:@!$&'()*+,;=-._~")
     return urlunsplit((scheme, netloc, path, '', ''))
+
+
+def redact_url_path(url: str) -> str:
+    """Share-safe origin and well-known crawl file only; never reveal arbitrary path/query."""
+    if url == '[rejected input]':
+        return url
+    try:
+        checked = normalize_url(url)
+        parts = urlsplit(checked)
+    except FetchError:
+        return '[rejected input]'
+    path = parts.path if parts.path in {'/', '/robots.txt', '/sitemap.xml'} else '/[path-redacted]'
+    return urlunsplit((parts.scheme, parts.netloc, path, '', ''))
 
 
 def public_ip(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:

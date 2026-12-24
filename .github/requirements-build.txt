@@ -1,0 +1,3 @@
+# CI-only build backend; no third-party runtime dependencies.
+# Reviewed version supports the Python >=3.10 project range.
+setuptools==84.2.1

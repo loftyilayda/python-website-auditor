@@ -6,3 +6,11 @@ audit-output/
 build/
 dist/
 .pytest_cache/
+
+my-demo-output/
+my-audit/
+.env
+.env.*
+*.pem
+*.key
+.audit-stage-*/
