@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "website-quality-auditor"
+version = "1.0.0"
+description = "A bounded, read-only website quality audit CLI"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+website-auditor = "website_auditor.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["website_auditor*"]

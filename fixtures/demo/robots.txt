@@ -1,0 +1,1 @@
+<!doctype html><html><head><title>Atlas Demo Studio</title></head><body>Example of the wrong content format intentionally included in fixtures.</body></html>
