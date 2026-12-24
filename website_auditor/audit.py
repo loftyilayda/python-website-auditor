@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 from . import __version__
 from .analysis import check_page, check_robots, check_sitemap
-from .fetch import fetch, fixture_responses, normalize_url, Response
+from .fetch import fetch, fixture_responses, normalize_url, redact_url_path, Response
 
 LIMITATIONS = [
     'Only the supplied page and the default /robots.txt and /sitemap.xml paths are inspected; no site crawl.',
@@ -23,7 +23,8 @@ def _origin_paths(url: str) -> tuple[str,str]:
             urlunsplit((p.scheme,p.netloc,'/sitemap.xml','','')))
 
 
-def run_audit(url: str | None = None, fixture_dir: Path | None = None, timeout: float = 10.0) -> dict:
+def run_audit(url: str | None = None, fixture_dir: Path | None = None, timeout: float = 10.0,
+              include_url_paths: bool = False) -> dict:
     if (url is None) == (fixture_dir is None):
         raise ValueError('Choose exactly one public URL or offline fixture directory.')
     if fixture_dir is not None:
@@ -48,8 +49,9 @@ def run_audit(url: str | None = None, fixture_dir: Path | None = None, timeout: 
     findings=fp+fr+fs
     return {'schema_version':1,'tool_version':__version__,
             'generated_at':datetime.now(timezone.utc).isoformat(timespec='seconds'),
-            'target':target,'mode':mode,'page_inspected':bool(pages),
-            'requests':{k:v.evidence() for k,v in responses.items()},
+            'target':target if include_url_paths else redact_url_path(target),
+            'url_paths_in_report':include_url_paths,'mode':mode,'page_inspected':bool(pages),
+            'requests':{k:v.evidence(include_url_paths) for k,v in responses.items()},
             'metrics':{'page':pages,'robots':robots,'sitemap':sitemap},
             'summary':{**{v:sum(x['severity']==v for x in findings) for v in ('medium','low','info')},
                        'observations':sum(x['kind']=='observation' for x in findings),

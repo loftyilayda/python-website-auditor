@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from io import BytesIO
 from html.parser import HTMLParser
 import re
 from urllib.parse import urlsplit
@@ -14,6 +15,17 @@ VOID = {'area','base','br','col','embed','hr','img','input','link','meta','param
 SAMPLE_MARKERS = ('lorem ipsum', 'search item', 'placeholder text', 'example text', 'coming soon')
 LANG_MARKERS = {'tr': ('learn more', 'read more', 'contact us', 'search item'),
                 'en': ('daha fazla bilgi', 'bizimle iletişime geçin', 'en çok arananlar', 'şimdi indirin')}
+
+
+MAX_HTML_DEPTH = 256
+MAX_HTML_EVENTS = 40000
+MAX_HTML_ATTRS = 128
+MAX_XML_DEPTH = 256
+MAX_XML_NODES = 50000
+
+
+class AnalysisLimitError(ValueError):
+    """Bounded inspection stopped; this is not a website defect."""
 
 
 class PageParser(HTMLParser):
@@ -31,11 +43,24 @@ class PageParser(HTMLParser):
         self.lang_tag_count = 0
         self.texts: list[str] = []
         self.stack: list[str] = []
+        self.stack_counts = Counter()
+        self.events = 0
+
+    def _count_event(self):
+        self.events += 1
+        if self.events > MAX_HTML_EVENTS:
+            raise AnalysisLimitError('HTML event limit reached.')
 
     def handle_starttag(self, tag, attrs):
+        self._count_event()
+        if len(attrs) > MAX_HTML_ATTRS:
+            raise AnalysisLimitError('HTML attribute limit reached.')
         a = dict(attrs)
         if tag not in VOID:
+            if len(self.stack) >= MAX_HTML_DEPTH:
+                raise AnalysisLimitError('HTML depth limit reached.')
             self.stack.append(tag)
+            self.stack_counts[tag] += 1
         if tag == 'html':
             self.lang = (a.get('lang') or '').strip()
         elif a.get('lang'):
@@ -53,9 +78,9 @@ class PageParser(HTMLParser):
             if 'alternate' in rel and a.get('hreflang'):
                 self.hreflangs += 1
         elif tag == 'img':
-            self.imgs.append(a)
+            self.imgs.append({k: a[k] for k in ('src','alt') if k in a})
         elif tag == 'a':
-            self.links.append(a)
+            self.links.append({'href': a.get('href')})
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
@@ -63,15 +88,22 @@ class PageParser(HTMLParser):
             self.handle_endtag(tag)
 
     def handle_endtag(self, tag):
-        # Best effort for imperfect HTML; not a browser DOM implementation.
-        if tag in self.stack:
-            last = len(self.stack) - 1 - self.stack[::-1].index(tag)
-            del self.stack[last:]
+        # Keep counts for O(1) membership, unwind each pushed tag at most once.
+        self._count_event()
+        if self.stack_counts.get(tag, 0):
+            while self.stack:
+                top = self.stack.pop()
+                self.stack_counts[top] -= 1
+                if not self.stack_counts[top]:
+                    del self.stack_counts[top]
+                if top == tag:
+                    break
 
     def handle_data(self, data):
-        if 'title' in self.stack and data.strip():
+        self._count_event()
+        if self.stack_counts.get('title', 0) and data.strip():
             self.title_present = True
-        if not any(tag in self.stack for tag in SKIP_TEXT | {'head', 'title'}):
+        if not any(self.stack_counts.get(tag, 0) for tag in SKIP_TEXT | {'head', 'title'}):
             self.texts.append(data)
 
 
@@ -101,12 +133,15 @@ def check_page(response: Response) -> tuple[dict, list[dict]]:
     # We only parse a bounded response advertised as HTML.
     if response.media_type not in {'text/html','application/xhtml+xml'}:
         f.append(finding('PAGE_MEDIA','fetch','info','observation','HTML response not confirmed',
-                         f'Content-Type: {response.content_type or "not supplied"}.',
+                         f'Content-Type: {response.safe_media_type or "not supplied"}.',
                          'Supply a public HTML page; the tool did not inspect this body.'))
         return {}, f
     p = PageParser()
     try:
         p.feed(response.text()); p.close()
+    except AnalysisLimitError as exc:
+        return {}, [finding('HTML_LIMIT','fetch','info','observation','HTML inspection stopped',
+                            str(exc),'Use a scoped manual inspection; these limits do not prove a defect.')]
     except (ValueError, AssertionError, RecursionError):
         return {}, [finding('PARSE_FAILED','fetch','info','observation','HTML could not be parsed',
                             'Static parser did not complete.','Inspect source with a browser or HTML validator.')]
@@ -195,7 +230,7 @@ def check_robots(response: Response) -> tuple[dict,list[dict]]:
                               'robots.txt is optional; confirm server policy and intended crawler behavior.')]
     if _looks_html(response):
         return stats,[finding('ROBOTS_HTML','crawl','medium','observation','robots.txt returned HTML-like content',
-                              f'HTTP/status {response.status}; Content-Type: {response.content_type or "unspecified"}; HTML type or HTML markup found.',
+                              f'HTTP/status {response.status}; Content-Type: {response.safe_media_type or "unspecified"}; HTML type or HTML markup found.',
                               'Serve crawler rules as plain text at /robots.txt if intended.')]
     text=response.text()
     lines=[line.split('#',1)[0].strip() for line in text.splitlines()]
@@ -205,7 +240,7 @@ def check_robots(response: Response) -> tuple[dict,list[dict]]:
     f=[]
     if response.media_type != 'text/plain':
         f.append(finding('ROBOTS_MEDIA','crawl','low','observation','Unexpected robots.txt content type',
-                         f'Content-Type: {response.content_type or "unspecified"}.','Prefer text/plain for robots.txt.'))
+                         f'Content-Type: {response.safe_media_type or "unspecified"}.','Prefer text/plain for robots.txt.'))
     if stats['user_agent_records']==0 and text.strip():
         f.append(finding('ROBOTS_STRUCTURE','crawl','low','heuristic','No user-agent record detected',
                          'No lines matching User-agent:; comments or sitemap-only files may be intentional.',
@@ -221,36 +256,52 @@ def check_sitemap(response: Response) -> tuple[dict,list[dict]]:
                               'A sitemap is optional and may be declared at another path; use Search Console or robots.txt to verify.')]
     if _looks_html(response):
         return stats,[finding('SITEMAP_HTML','crawl','medium','observation','sitemap.xml returned HTML-like content',
-                              f'HTTP/status {response.status}; Content-Type: {response.content_type or "unspecified"}; HTML type or HTML markup found.',
+                              f'HTTP/status {response.status}; Content-Type: {response.safe_media_type or "unspecified"}; HTML type or HTML markup found.',
                               'Serve valid XML at the intended sitemap path or declare the correct sitemap URL.')]
     if re.search(br'<!\s*(?:DOCTYPE|ENTITY)\b',response.body,re.I) or b'\x00' in response.body:
         return stats,[finding('SITEMAP_XML_BLOCKED','crawl','info','observation','Unsupported XML content',
                               'DTD/entity declarations or non-UTF-8-like encoding detected; XML not parsed.',
                               'Use plain UTF-8 sitemap XML without DTD/entity declarations.')]
-    try:
-        tree=ET.fromstring(response.body)
-    except (ET.ParseError,ValueError):
-        return stats,[finding('SITEMAP_INVALID_XML','crawl','medium','observation','Default sitemap could not be parsed as XML',
-                              'XML parser rejected the bounded response body.','Validate serialization and correct encoding.')]
     local=lambda tag: tag.rsplit('}',1)[-1]
-    root=local(tree.tag)
-    locations=[(node.text or '').strip() for node in tree.iter() if local(node.tag)=='loc']
     def absolute_http(s):
         try:
             u=urlsplit(s); return u.scheme in {'http','https'} and bool(u.hostname)
         except ValueError:
             return False
-    stats.update(xml_root=root if root in {'urlset','sitemapindex'} else 'other',loc_elements=len(locations),
-                 absolute_http_locations=sum(absolute_http(x) for x in locations))
+    root=None
+    depth=elements=locations=absolute_locations=0
+    try:
+        for event,node in ET.iterparse(BytesIO(response.body), events=('start','end')):
+            if event=='start':
+                depth += 1
+                elements += 1
+                if root is None:
+                    root=local(node.tag)
+                if depth > MAX_XML_DEPTH or elements > MAX_XML_NODES:
+                    raise AnalysisLimitError('XML depth or element limit reached.')
+            else:
+                if local(node.tag)=='loc':
+                    locations += 1
+                    absolute_locations += int(absolute_http((node.text or '').strip()))
+                depth -= 1
+                node.clear()
+    except AnalysisLimitError as exc:
+        return stats,[finding('SITEMAP_LIMIT','crawl','info','observation','XML inspection stopped',
+                              str(exc),'Review sitemap in bounded chunks; limit is not evidence of malformed XML.')]
+    except (ET.ParseError,ValueError):
+        return stats,[finding('SITEMAP_INVALID_XML','crawl','medium','observation','Default sitemap could not be parsed as XML',
+                              'XML parser rejected the bounded response body.','Validate serialization and correct encoding.')]
+    stats.update(xml_root=root if root in {'urlset','sitemapindex'} else 'other',
+                 loc_elements=locations,absolute_http_locations=absolute_locations)
     f=[]
     if root not in {'urlset','sitemapindex'}:
         f.append(finding('SITEMAP_ROOT','crawl','medium','observation','Unexpected XML root',
                          'Root is neither urlset nor sitemapindex.','Use the sitemap protocol format.'))
-    elif not locations or stats['absolute_http_locations'] != len(locations):
+    elif not locations or stats['absolute_http_locations'] != locations:
         f.append(finding('SITEMAP_LOC','crawl','medium','heuristic','Sitemap location records need review',
-                         f"{len(locations)} loc elements, {stats['absolute_http_locations']} absolute HTTP(S) locations.",
+                         f"{locations} loc elements, {stats['absolute_http_locations']} absolute HTTP(S) locations.",
                          'Validate sitemap namespace and URLs; child sitemaps and URLs were not fetched.'))
     if response.media_type not in {'application/xml','text/xml'} and not response.media_type.endswith('+xml'):
         f.append(finding('SITEMAP_MEDIA','crawl','low','observation','Unexpected sitemap content type',
-                         f'Content-Type: {response.content_type or "unspecified"}.','Use an XML content type.'))
+                         f'Content-Type: {response.safe_media_type or "unspecified"}.','Use an XML content type.'))
     return stats, f

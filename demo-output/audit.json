@@ -1,15 +1,16 @@
 {
   "schema_version": 1,
   "tool_version": "1.0.0",
-  "generated_at": "2026-12-24T15:05:08+00:00",
+  "generated_at": "2026-12-24T15:29:48+00:00",
   "target": "https://demo.example/",
+  "url_paths_in_report": false,
   "mode": "offline fixture (fictional; no HTTP requests)",
   "page_inspected": true,
   "requests": {
     "page": {
       "url": "https://demo.example/",
       "status": 200,
-      "content_type": "text/html; charset=utf-8",
+      "content_type": "text/html",
       "bytes_read": 663,
       "elapsed_ms": null,
       "redirects": 0,
@@ -18,7 +19,7 @@
     "robots": {
       "url": "https://demo.example/robots.txt",
       "status": 200,
-      "content_type": "text/plain; charset=utf-8",
+      "content_type": "text/plain",
       "bytes_read": 158,
       "elapsed_ms": null,
       "redirects": 0,
@@ -27,7 +28,7 @@
     "sitemap": {
       "url": "https://demo.example/sitemap.xml",
       "status": 200,
-      "content_type": "application/xml; charset=utf-8",
+      "content_type": "application/xml",
       "bytes_read": 217,
       "elapsed_ms": null,
       "redirects": 0,
@@ -187,7 +188,7 @@
       "severity": "medium",
       "kind": "observation",
       "title": "robots.txt returned HTML-like content",
-      "evidence": "HTTP/status 200; Content-Type: text/plain; charset=utf-8; HTML type or HTML markup found.",
+      "evidence": "HTTP/status 200; Content-Type: text/plain; HTML type or HTML markup found.",
       "recommendation": "Serve crawler rules as plain text at /robots.txt if intended."
     },
     {
